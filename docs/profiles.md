@@ -60,7 +60,7 @@ A merged profile has these keys. Unknown keys are refused at every level, so a t
 | `diag.multi_radio_header` | no | Put the 8-byte `0x98` multi-radio header in front of every stream frame. Default `false`; see [stream-protocol.md](stream-protocol.md). |
 | `diag.stock_consumers` | no | Stock processes that use DIAG, each `{"name", "pidof"}` (`pidof` is the process name to look up). diagbuddy only watches them and reports their state; it never signals them. |
 | `storage.recordings_path` | yes | Where the router keeps recordings, for clients that read it from the profile. |
-| `stream.listen` | no | `tcp:<loopback ip>:<port>` or `unix:<path>`. Default `tcp:127.0.0.1:43555`. A unix socket is created mode 0600. |
+| `stream.listen` | no | `tcp:<loopback ip>:<port>` or `unix:<path>`. Default `tcp:127.0.0.1:43555`. A unix socket is created mode 0600 (never reachable at its path with a wider mode); a live socket already at the path is refused, a stale one is replaced. |
 | `stream.max_clients` | no | Stream clients attached at once, 1 to 64. Default 8. |
 | `evidence` | no | Free-form: what was measured on this hardware (below). Not read by the daemon. |
 

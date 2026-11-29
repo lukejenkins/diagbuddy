@@ -8,7 +8,11 @@ changed. This page has enough to write one from scratch.
 
 `stream.listen` sets the address: `tcp:<ip>:<port>` (loopback addresses only; default
 `127.0.0.1:43555`) or `unix:<path>` (created mode 0600). The stream has no authentication;
-the loopback-only and 0600 rules are its access control.
+the loopback-only and 0600 rules are its access control. A unix socket is bound in a
+private directory and set to 0600 before it is renamed onto `<path>`, so it is never
+reachable at `<path>` with a wider mode. A socket file left by a dead listener is replaced;
+one that still accepts connections is not, and the second daemon fails to start. A daemon
+removes `<path>` on exit only while it still names the socket that daemon bound.
 
 Up to `stream.max_clients` clients (default 8) are attached at once. A connection that
 arrives while that many are attached is accepted and closed at once.

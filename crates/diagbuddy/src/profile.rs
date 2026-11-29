@@ -151,11 +151,7 @@ impl Profile {
         for c in &d.default_codes {
             match c.strip_prefix("0x").filter(|_| valid_code(c)) {
                 Some(h) => distinct.insert(u16::from_str_radix(h, 16).expect("checked hex")),
-                None => {
-                    return Err(format!(
-                        "diag.default_codes: \"{c}\" is not 0x followed by 1-4 hex digits"
-                    ))
-                }
+                None => return Err(format!("diag.default_codes: \"{c}\" is not 0x followed by 1-4 hex digits")),
             };
         }
         let cap = crate::daemon::MAX_SUBSCRIBED_CODES;
@@ -188,12 +184,7 @@ fn take_host_keys(v: &mut Value) -> Result<(Option<String>, Option<String>), Str
         if let Some(k) = mo.keys().find(|k| k.as_str() != "board") {
             return Err(format!("unknown key \"{k}\" in \"match\""));
         }
-        board = Some(
-            mo.get("board")
-                .and_then(Value::as_str)
-                .ok_or("\"match.board\" must be a string")?
-                .to_string(),
-        );
+        board = Some(mo.get("board").and_then(Value::as_str).ok_or("\"match.board\" must be a string")?.to_string());
     }
     let mut modem = None;
     if let Some(m) = obj.remove("modem") {
@@ -246,10 +237,7 @@ pub fn validate_value(partial: &Value) -> Result<(), String> {
 pub fn validate_layer(partial: &Value, layer: Option<Layer>) -> Result<(), String> {
     if let (Some(l @ (Layer::Modem | Layer::Combo)), Some(obj)) = (layer, partial.as_object()) {
         if let Some(k) = ["match", "modem"].into_iter().find(|k| obj.contains_key(*k)) {
-            return Err(format!(
-                "\"{k}\" is only allowed in a host profile, not in a {} profile",
-                l.name()
-            ));
+            return Err(format!("\"{k}\" is only allowed in a host profile, not in a {} profile", l.name()));
         }
     }
     let mut p = partial.clone();
@@ -336,24 +324,17 @@ pub(crate) fn resolve_named_with_board(
     } else {
         host.to_string()
     };
-    let host_path = hosts
-        .get(&host_stem)
-        .ok_or_else(|| format!("no host profile named \"{host_stem}\""))?;
+    let host_path = hosts.get(&host_stem).ok_or_else(|| format!("no host profile named \"{host_stem}\""))?;
     let mut host_json = read_layer(host_path, Layer::Host)?;
-    let (_, host_modem) =
-        take_host_keys(&mut host_json).map_err(|e| format!("{}: {e}", host_path.display()))?;
+    let (_, host_modem) = take_host_keys(&mut host_json).map_err(|e| format!("{}: {e}", host_path.display()))?;
 
     let modem_stem = if modem == "auto" {
-        host_modem.ok_or_else(|| {
-            format!("modem \"auto\": host profile \"{host_stem}\" names no \"modem\"")
-        })?
+        host_modem.ok_or_else(|| format!("modem \"auto\": host profile \"{host_stem}\" names no \"modem\""))?
     } else {
         modem.to_string()
     };
     let modems = collect(dirs, "modem");
-    let modem_path = modems
-        .get(&modem_stem)
-        .ok_or_else(|| format!("no modem profile named \"{modem_stem}\""))?;
+    let modem_path = modems.get(&modem_stem).ok_or_else(|| format!("no modem profile named \"{modem_stem}\""))?;
 
     let mut merged = empty_object();
     merge(&mut merged, &read_layer(modem_path, Layer::Modem)?);
@@ -363,18 +344,13 @@ pub(crate) fn resolve_named_with_board(
     }
     merge(&mut merged, overrides);
 
-    let profile: Profile = serde_json::from_value(merged)
-        .map_err(|e| format!("profile {host_stem}/{modem_stem}: {e}"))?;
+    let profile: Profile =
+        serde_json::from_value(merged).map_err(|e| format!("profile {host_stem}/{modem_stem}: {e}"))?;
     profile.check().map_err(|e| format!("profile {host_stem}/{modem_stem}: {e}"))?;
     Ok((profile, host_stem, modem_stem))
 }
 
-pub fn resolve(
-    dirs: &[PathBuf],
-    host: &str,
-    modem: &str,
-    overrides: &Value,
-) -> Result<Profile, String> {
+pub fn resolve(dirs: &[PathBuf], host: &str, modem: &str, overrides: &Value) -> Result<Profile, String> {
     resolve_named(dirs, host, modem, overrides).map(|(p, _, _)| p)
 }
 
@@ -495,12 +471,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("board_name");
         std::fs::write(&f, "ap-sdxpinn-qcn9224-V2\nextra\n").unwrap();
-        let (_, h, _) =
-            resolve_named_with_board(&[repo_profiles_dir()], "auto", "auto", &json!({}), &f).unwrap();
+        let (_, h, _) = resolve_named_with_board(&[repo_profiles_dir()], "auto", "auto", &json!({}), &f).unwrap();
         assert_eq!(h, "inseego-fx4200");
         std::fs::write(&f, "no-such-board\n").unwrap();
-        let e = resolve_named_with_board(&[repo_profiles_dir()], "auto", "auto", &json!({}), &f)
-            .unwrap_err();
+        let e = resolve_named_with_board(&[repo_profiles_dir()], "auto", "auto", &json!({}), &f).unwrap_err();
         assert!(e.contains("no-such-board"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -551,29 +525,26 @@ mod tests {
             ("modem/m.json", modem_ok()),
         ]);
         std::fs::write(d.join("board_name"), "b1\n").unwrap();
-        let e = resolve_named_with_board(&[d.clone()], "auto", "auto", &json!({}), &d.join("board_name"))
+        let e = resolve_named_with_board(std::slice::from_ref(&d), "auto", "auto", &json!({}), &d.join("board_name"))
             .unwrap_err();
         assert!(e.contains("\"a\"") && e.contains("\"z\"") && e.contains("b1"), "{e}");
         // Named explicitly, the same tree resolves: the clash only matters to "auto".
-        resolve_named_with_board(&[d.clone()], "a", "auto", &json!({}), &d.join("board_name")).unwrap();
+        resolve_named_with_board(std::slice::from_ref(&d), "a", "auto", &json!({}), &d.join("board_name")).unwrap();
         let _ = std::fs::remove_dir_all(&d);
     }
     #[test]
     fn a_bad_key_is_reported_against_the_file_that_holds_it() {
         let mut bad_modem = modem_ok();
         bad_modem["diag"]["sesion"] = json!("dci");
-        let d = tree(&[
-            ("host/h.json", json!({"modem": "m"})),
-            ("modem/m.json", bad_modem),
-        ]);
-        let e = resolve(&[d.clone()], "h", "auto", &json!({})).unwrap_err();
+        let d = tree(&[("host/h.json", json!({"modem": "m"})), ("modem/m.json", bad_modem)]);
+        let e = resolve(std::slice::from_ref(&d), "h", "auto", &json!({})).unwrap_err();
         assert!(e.contains("sesion") && e.contains("modem/m.json"), "{e}");
         let d2 = tree(&[
             ("host/h.json", json!({"modem": "m"})),
             ("modem/m.json", modem_ok()),
             ("combo/h--m.json", json!({"match": {"board": "b"}})),
         ]);
-        let e = resolve(&[d2.clone()], "h", "auto", &json!({})).unwrap_err();
+        let e = resolve(std::slice::from_ref(&d2), "h", "auto", &json!({})).unwrap_err();
         assert!(e.contains("combo/h--m.json") && e.contains("\"match\""), "{e}");
         let _ = std::fs::remove_dir_all(&d);
         let _ = std::fs::remove_dir_all(&d2);

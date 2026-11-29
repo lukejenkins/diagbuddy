@@ -69,22 +69,53 @@ pub const EVENTS_KEPT: usize = 20;
 /// Log lines that may wait for a stalled stderr. Past this, stderr loses lines (the ring
 /// still has the newest [`EVENTS_KEPT`]); the caller never waits.
 pub const STDERR_QUEUE: usize = 256;
-/// How long the supervisor waits for a client before looking at everything else again.
-const TICK: Duration = Duration::from_millis(50);
+/// How long the supervisor waits for a client before looking at everything else again. It
+/// bounds how late a stop or re-registration signal is acted on; a client is admitted at once.
+/// Every tick is an idle wakeup, so keep it as long as that latency allows.
+const TICK: Duration = Duration::from_millis(100);
 /// One DCI read. A seqpacket message longer than the buffer would be truncated.
 const READ_BUF: usize = 256 * 1024;
 
+/// The flag behind a [`Stop`] or [`Reregister`]: its own, or a static one a signal handler
+/// sets. Binding to the static flag lets the supervisor read the signal on its own tick, with
+/// no thread waking up just to copy it across.
+#[derive(Clone, Debug)]
+enum Flag {
+    Owned(Arc<AtomicBool>),
+    Static(&'static AtomicBool),
+}
+
+impl Default for Flag {
+    fn default() -> Flag {
+        Flag::Owned(Arc::default())
+    }
+}
+
+impl Flag {
+    fn get(&self) -> &AtomicBool {
+        match self {
+            Flag::Owned(a) => a,
+            Flag::Static(s) => s,
+        }
+    }
+}
+
 /// A stop request: the signal handler's path, and what tests call directly.
 #[derive(Clone, Default, Debug)]
-pub struct Stop(Arc<AtomicBool>);
+pub struct Stop(Flag);
 
 impl Stop {
+    /// A stop handle that reads (and sets) `flag`, e.g. the one SIGTERM sets.
+    pub fn bound_to(flag: &'static AtomicBool) -> Stop {
+        Stop(Flag::Static(flag))
+    }
+
     pub fn request(&self) {
-        self.0.store(true, Ordering::Release);
+        self.0.get().store(true, Ordering::Release);
     }
 
     pub fn requested(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.0.get().load(Ordering::Acquire)
     }
 }
 
@@ -93,16 +124,21 @@ impl Stop {
 /// without counting a failure. A debug aid: it is how to find out whether the router accepts a
 /// second registration from a pid it has already seen, which no restart can show.
 #[derive(Clone, Default, Debug)]
-pub struct Reregister(Arc<AtomicBool>);
+pub struct Reregister(Flag);
 
 impl Reregister {
+    /// A re-registration handle that reads (and clears) `flag`, e.g. the one SIGUSR2 sets.
+    pub fn bound_to(flag: &'static AtomicBool) -> Reregister {
+        Reregister(Flag::Static(flag))
+    }
+
     pub fn request(&self) {
-        self.0.store(true, Ordering::Release);
+        self.0.get().store(true, Ordering::Release);
     }
 
     /// Consume a pending request.
     fn take(&self) -> bool {
-        self.0.swap(false, Ordering::AcqRel)
+        self.0.get().swap(false, Ordering::AcqRel)
     }
 }
 
@@ -485,10 +521,9 @@ fn open_transport(kind: ProfileTransport, router_addr: Option<&[u8]>) -> io::Res
         (Some(name), _) => Transport::open_router_at(name),
         (None, ProfileTransport::DiagRouter) => Transport::open_router_at(&ROUTER_NAME),
         // `run` refuses both before getting here.
-        (None, t) => Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            format!("no DCI over the {} transport", transport_name(t)),
-        )),
+        (None, t) => {
+            Err(io::Error::new(io::ErrorKind::Unsupported, format!("no DCI over the {} transport", transport_name(t))))
+        }
     }
 }
 
@@ -511,9 +546,7 @@ fn attempt(sh: &Arc<Shared>, kind: ProfileTransport, router_addr: Option<&[u8]>,
             core.subscribed.clear();
             sh.mark();
             let r = sh.clone();
-            let spawned = thread::Builder::new()
-                .name("dci-reader".into())
-                .spawn(move || read_loop(&r, reader, gen));
+            let spawned = thread::Builder::new().name("dci-reader".into()).spawn(move || read_loop(&r, reader, gen));
             match spawned {
                 Ok(_) => core.sync(sh),
                 Err(e) => core.lose(sh, &format!("no reader thread: {e}")),
@@ -577,9 +610,7 @@ fn install_client(sh: &Arc<Shared>, client: Client, id: u64) {
         sh.mark();
     }
     let s = sh.clone();
-    let spawned = thread::Builder::new()
-        .name("client-requests".into())
-        .spawn(move || serve_client(&s, requests, id));
+    let spawned = thread::Builder::new().name("client-requests".into()).spawn(move || serve_client(&s, requests, id));
     if let Err(e) = spawned {
         sh.events.log(&format!("no request thread for client {id}: {e}"));
         detach_client(sh, id);
@@ -735,16 +766,14 @@ struct StatusInfo {
 
 fn status_json(sh: &Shared, info: &StatusInfo) -> Value {
     // Gathered before the locks: the `/proc` scan takes a few milliseconds.
-    let consumers: Vec<Value> =
-        info.consumers.iter().map(|c| consumer_status(c, &info.proc_root)).collect();
+    let consumers: Vec<Value> = info.consumers.iter().map(|c| consumer_status(c, &info.proc_root)).collect();
     let events = sh.events.to_json();
     let core = lock(&sh.core);
     let attached = lock(&sh.clients);
     let refused_json = |m: &BTreeMap<u8, u64>| -> Map<String, Value> {
         m.iter().map(|(cmd, n)| (format!("0x{cmd:02x}"), json!(n))).collect()
     };
-    let codes_json =
-        |s: &BTreeSet<u16>| s.iter().map(|c| format!("0x{c:04X}")).collect::<Vec<_>>();
+    let codes_json = |s: &BTreeSet<u16>| s.iter().map(|c| format!("0x{c:04X}")).collect::<Vec<_>>();
     let mut refused = core.refused_past.clone();
     let mut now = Counters::default();
     let mut per_client = Vec::new();

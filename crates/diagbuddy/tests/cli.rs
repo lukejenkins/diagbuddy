@@ -70,6 +70,70 @@ fn ignored_signals(pid: u32) -> u64 {
     u64::from_str_radix(line["SigIgn:".len()..].trim(), 16).unwrap()
 }
 
+/// Voluntary context switches summed over every thread of `pid`: each one is a wakeup that
+/// went back to sleep.
+fn voluntary_switches(pid: u32) -> u64 {
+    let mut n = 0;
+    for task in std::fs::read_dir(format!("/proc/{pid}/task")).unwrap() {
+        let Ok(s) = std::fs::read_to_string(task.unwrap().path().join("status")) else { continue };
+        if let Some(l) = s.lines().find(|l| l.starts_with("voluntary_ctxt_switches:")) {
+            n += l["voluntary_ctxt_switches:".len()..].trim().parse::<u64>().unwrap();
+        }
+    }
+    n
+}
+
+fn spawn_run(dir: &TempDir) -> (Daemon, PathBuf) {
+    let profiles = dir.0.join("profiles");
+    write_profiles(&profiles);
+    let status = dir.0.join("status.json");
+    let child = Command::new(BIN)
+        .args(["run", "--profiles-dir"])
+        .arg(&profiles)
+        .args(["--host", "test-host", "--modem", "auto"])
+        .args(["--set", "stream.listen=\"tcp:127.0.0.1:0\""])
+        .arg("--status-file")
+        .arg(&status)
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let d = Daemon(child);
+    wait_for("status file", || status.exists());
+    (d, status)
+}
+
+/// Idle wakeup budget, all threads together, with no client and no router: the cost of a
+/// daemon that is doing nothing, which is what matters on a battery unit.
+const IDLE_WAKEUPS_PER_S: u64 = 20;
+
+#[test]
+fn an_idle_daemon_stays_inside_its_wakeup_budget() {
+    let dir = TempDir::new("idle");
+    let (d, _status) = spawn_run(&dir);
+    let pid = d.0.id();
+    std::thread::sleep(Duration::from_millis(500));
+    let before = voluntary_switches(pid);
+    let window = Duration::from_secs(3);
+    std::thread::sleep(window);
+    let per_s = (voluntary_switches(pid) - before) / window.as_secs();
+    eprintln!("idle wakeups {per_s}/s");
+    assert!(per_s <= IDLE_WAKEUPS_PER_S, "idle daemon woke {per_s}/s, budget {IDLE_WAKEUPS_PER_S}/s");
+}
+
+#[test]
+fn sigusr2_reaches_the_daemon() {
+    let dir = TempDir::new("usr2");
+    let (d, status) = spawn_run(&dir);
+    let pid = d.0.id().to_string();
+    assert!(Command::new("kill").args(["-USR2", &pid]).status().unwrap().success());
+    // Not registered (no router here), so the request is logged and nothing is dropped.
+    wait_for("re-registration event in the status file", || {
+        std::fs::read_to_string(&status)
+            .map(|s| s.contains("re-registration requested while not registered"))
+            .unwrap_or(false)
+    });
+}
+
 #[test]
 fn run_until_sigterm_with_status_reporting_and_sigpipe_ignored() {
     let dir = TempDir::new("run");

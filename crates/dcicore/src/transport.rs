@@ -132,10 +132,7 @@ impl Transport {
                         return Err(e);
                     }
                 };
-                Session {
-                    client_id,
-                    support: sup.get(..2).map(|b| u16::from_le_bytes([b[0], b[1]])).unwrap_or(0),
-                }
+                Session { client_id, support: sup.get(..2).map(|b| u16::from_le_bytes([b[0], b[1]])).unwrap_or(0) }
             }
         };
         if !valid_client_id(s.client_id) {
@@ -159,8 +156,7 @@ impl Transport {
             Transport::Kernel(f) => {
                 let mut c = client_id;
                 // SAFETY: the deinit ioctl takes a pointer to one `i32` client id.
-                unsafe { sys::ioctl_ptr(f.as_raw_fd(), OP_DEINIT, &mut c as *mut i32 as *mut u8) }
-                    .map(|_| ())
+                unsafe { sys::ioctl_ptr(f.as_raw_fd(), OP_DEINIT, &mut c as *mut i32 as *mut u8) }.map(|_| ())
             }
             // `[21][client id]`, as the vendor client sends it (FX4200 trace). No reply
             // is awaited; the vendor client reads none before closing.
@@ -212,9 +208,7 @@ fn router_reply(s: &mut UnixStream, want: u32, deadline: Instant) -> io::Result<
         s.set_read_timeout(Some(left))?;
         let n = match s.read(&mut buf) {
             Ok(n) => n,
-            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
-                return Err(none())
-            }
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => return Err(none()),
             Err(e) => return Err(e),
         };
         if n == 0 {

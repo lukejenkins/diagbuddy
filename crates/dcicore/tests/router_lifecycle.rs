@@ -67,8 +67,5 @@ fn a_write_to_a_router_that_stopped_reading_fails_instead_of_blocking() {
         .recv_timeout(std::time::Duration::from_secs(20))
         .expect("a send to a router that stopped reading is still blocked after 20 s");
     let e = err.expect("1000 sends to a router that stopped reading all succeeded");
-    assert!(
-        matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut),
-        "{e:?}"
-    );
+    assert!(matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut), "{e:?}");
 }

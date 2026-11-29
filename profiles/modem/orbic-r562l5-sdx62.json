@@ -1,0 +1,25 @@
+{
+  "spec_version": 1,
+  "diag": {
+    "transport": "diag-router",
+    "session": "dci",
+    "default_codes": [],
+    "stock_consumers": [
+      { "name": "diag_socket_log", "pidof": "diag_socket_log" },
+      { "name": "diagrebootapp", "pidof": "diagrebootapp" },
+      { "name": "omadiag", "pidof": "omadiag" }
+    ]
+  },
+  "evidence": {
+    "diag_transport": {
+      "verdict": "🟢",
+      "date": "2026-11-24",
+      "note": "R562L5_v1.0.85_BVZ, no SIM, armv7 musl build. Subscribed 0x1375/0x1874/0x117E/0x1CB0: registered as client 1 and first records within 5 s on every start, about 600 records/s, 0 dropped. Same on a router with no DCI client since boot, on two back-to-back stop/start cycles, beside a diagbarf socket-log MD session at --mask max (12137 log codes, F3, events; about 380 records/s), and with only the sparse 0xB0C0 subscribed (about 0.25/s, first by 10 s). A concurrent vendor diag_dci_sample (client 2, 0x115F) left diagbuddy's rate unchanged: no records cross clients. diag-router, libdiag.so.1 and diag_dci_sample are byte-identical in the v1.0.85 and v1.0.90 images. The vendor libdiag registers with a 14-byte body (client -1, notify 7, signal 18, token 0, no pid); the router also accepts dcicore's 20-byte pid-first body"
+    },
+    "diag_coexistence": {
+      "verdict": "🟢",
+      "date": "2026-11-24",
+      "note": "USB DIAG if00 (2dee:4d23 composition) answered DIAG_VERNO_F 20/20 during a 40 s stream of the four busy codes (23498 records), latency 50.2/50.5/50.7 ms min/med/max, the same as the 5/5 baseline before it. diag-router, diagrebootapp and omadiag kept their pids. diag_socket_log is not running by default (it is the diagbarf node's captive child when one is installed)"
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "match": { "board": "orbic-r562l5" },
+  "modem": "orbic-r562l5-sdx62",
+  "spec_version": 1,
+  "storage": { "recordings_path": "/cache/rayhunter/qmdl" },
+  "evidence": {
+    "board_match": {
+      "verdict": "🟡",
+      "date": "2026-11-24",
+      "note": "This OpenEmbedded build has no /tmp/sysinfo/board_name (the device-tree model names only the SDX62 reference board), so the board cannot be read on the unit: start with --host orbic-r562l5"
+    }
+  }
+}

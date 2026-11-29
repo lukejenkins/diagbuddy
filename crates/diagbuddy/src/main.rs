@@ -6,7 +6,6 @@ use diagbuddy::profile;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
 
 const USAGE: &str = "usage:
@@ -56,8 +55,7 @@ fn set_override(spec: &str) -> Result<Value, String> {
     if key.is_empty() || key.split('.').any(str::is_empty) {
         return Err(format!("--set {spec}: bad key \"{key}\""));
     }
-    let mut v: Value = serde_json::from_str(value)
-        .map_err(|e| format!("--set {key}: value is not JSON ({e})"))?;
+    let mut v: Value = serde_json::from_str(value).map_err(|e| format!("--set {key}: value is not JSON ({e})"))?;
     for part in key.rsplit('.') {
         let mut m = serde_json::Map::new();
         m.insert(part.to_string(), v);
@@ -120,23 +118,13 @@ fn run(args: &[String]) -> ExitCode {
     let mut opts = Opts::new(a.status_file);
     opts.host = host;
     opts.modem = modem;
-    // SIGTERM / SIGINT set dcicore's stop flag; hand it on to the daemon's stop handle, and
-    // SIGUSR2's re-registration flag to its reregister handle. SIGPIPE is
+    // SIGTERM / SIGINT set dcicore's stop flag and SIGUSR2 its re-registration flag; the
+    // daemon's handles read those flags directly on the supervisor's tick. SIGPIPE is
     // already ignored: the Rust runtime sets it to SIG_IGN before `main` (a client that goes
     // away costs a write error, not the process).
     dcicore::sys::install_signal_handlers();
-    let stop = opts.stop.clone();
-    let reregister = opts.reregister.clone();
-    std::thread::spawn(move || loop {
-        if dcicore::sys::STOP.load(Ordering::Relaxed) {
-            stop.request();
-            return;
-        }
-        if dcicore::sys::REREGISTER.swap(false, Ordering::Relaxed) {
-            reregister.request();
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    });
+    opts.stop = daemon::Stop::bound_to(&dcicore::sys::STOP);
+    opts.reregister = daemon::Reregister::bound_to(&dcicore::sys::REREGISTER);
     // Returning from main ends the process even if a thread is still parked in a read.
     match daemon::run(p, opts) {
         Ok(()) => ExitCode::SUCCESS,
@@ -214,9 +202,12 @@ mod tests {
     #[test]
     fn set_nests_dotted_keys_and_merges_repeats() {
         let r = parse_run(&strings(&[
-            "--set", "diag.session=\"dci\"",
-            "--set", "diag.default_codes=[\"0xB0C0\"]",
-            "--set", "stream={\"listen\":\"tcp:127.0.0.1:0\"}",
+            "--set",
+            "diag.session=\"dci\"",
+            "--set",
+            "diag.default_codes=[\"0xB0C0\"]",
+            "--set",
+            "stream={\"listen\":\"tcp:127.0.0.1:0\"}",
         ]))
         .unwrap();
         assert_eq!(
@@ -267,8 +258,16 @@ mod tests {
         assert_eq!((r.host.as_str(), r.modem.as_str()), ("auto", "auto"));
         assert_eq!(r.status_file, PathBuf::from(daemon::DEFAULT_STATUS_FILE));
         let r = parse_run(&strings(&[
-            "--profiles-dir", "/a", "--profiles-dir", "/b", "--host", "h", "--modem", "m",
-            "--status-file", "/s.json",
+            "--profiles-dir",
+            "/a",
+            "--profiles-dir",
+            "/b",
+            "--host",
+            "h",
+            "--modem",
+            "m",
+            "--status-file",
+            "/s.json",
         ]))
         .unwrap();
         assert_eq!(r.dirs, vec![PathBuf::from("/a"), PathBuf::from("/b")]);

@@ -143,10 +143,7 @@ mod tests {
         let m = log_mask_msg(1, true, &[0xB114, 0xB193]);
         assert_eq!(
             m,
-            [
-                0x40, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 1, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0x14,
-                0xB1, 0x93, 0xB1
-            ]
+            [0x40, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 1, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0x14, 0xB1, 0x93, 0xB1]
         );
         assert_eq!(&log_mask_msg(3, false, &[0xB063])[12..16], &[0, 0, 0, 0]);
     }

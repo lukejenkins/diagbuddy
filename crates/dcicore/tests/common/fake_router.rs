@@ -109,7 +109,11 @@ fn reply(conn: &UnixStream, tag: u32, body: &[u8]) {
 fn unread(fd: c_int) -> usize {
     let mut n: c_int = 0;
     let r = unsafe { ioctl(fd, FIONREAD, &mut n as *mut c_int) };
-    if r < 0 { 0 } else { n as usize }
+    if r < 0 {
+        0
+    } else {
+        n as usize
+    }
 }
 
 fn handle(st: &mut State, conn: &UnixStream, msg: &[u8], mute_support: bool) {

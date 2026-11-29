@@ -16,7 +16,7 @@ use std::collections::VecDeque;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -135,7 +135,9 @@ impl Bound {
 
 pub struct Listener {
     addr: String,
-    unix_path: Option<PathBuf>,
+    /// The socket path and the (dev, ino) it named at bind: `Drop` removes the path only
+    /// while it still names that inode, so it never deletes a later listener's socket.
+    unix_path: Option<(PathBuf, (u64, u64))>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     clients: Mutex<Receiver<Client>>,
@@ -152,9 +154,7 @@ impl Listener {
     /// at most `max_clients` (1..=[`MAX_CLIENTS_LIMIT`]) attached clients at once.
     pub fn bind(listen: &str, max_clients: usize) -> io::Result<Listener> {
         if !(1..=MAX_CLIENTS_LIMIT).contains(&max_clients) {
-            return Err(invalid(format!(
-                "max_clients {max_clients} must be between 1 and {MAX_CLIENTS_LIMIT}"
-            )));
+            return Err(invalid(format!("max_clients {max_clients} must be between 1 and {MAX_CLIENTS_LIMIT}")));
         }
         let (bound, addr, unix_path) = if let Some(rest) = listen.strip_prefix("tcp:") {
             let sa: SocketAddr = rest.parse().map_err(|_| {
@@ -171,12 +171,10 @@ impl Listener {
             (Bound::Tcp(l), addr, None)
         } else if let Some(path) = listen.strip_prefix("unix:") {
             let path = PathBuf::from(path);
-            let l = bind_unix(&path)?;
-            (Bound::Unix(l), format!("unix:{}", path.display()), Some(path))
+            let (l, id) = bind_unix(&path)?;
+            (Bound::Unix(l), format!("unix:{}", path.display()), Some((path, id)))
         } else {
-            return Err(invalid(format!(
-                "listen address {listen:?} must start with tcp: or unix:"
-            )));
+            return Err(invalid(format!("listen address {listen:?} must start with tcp: or unix:")));
         };
         match &bound {
             Bound::Tcp(l) => l.set_nonblocking(true)?,
@@ -219,15 +217,7 @@ impl Listener {
             })?
         };
 
-        Ok(Listener {
-            addr,
-            unix_path,
-            stop,
-            thread: Some(thread),
-            clients: Mutex::new(rx),
-            refused,
-            max_clients,
-        })
+        Ok(Listener { addr, unix_path, stop, thread: Some(thread), clients: Mutex::new(rx), refused, max_clients })
     }
 
     /// Connections closed on arrival because `max_clients` were already attached (lifetime).
@@ -241,9 +231,7 @@ impl Listener {
 
     /// Block until a client attaches.
     pub fn accept(&self) -> io::Result<Client> {
-        lock(&self.clients)
-            .recv()
-            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "accept thread stopped"))
+        lock(&self.clients).recv().map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "accept thread stopped"))
     }
 
     /// Like [`Listener::accept`], but give up after `timeout`: `Ok(None)` when no client
@@ -270,20 +258,40 @@ impl Drop for Listener {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
-        if let Some(p) = &self.unix_path {
-            let _ = fs::remove_file(p);
+        if let Some((p, id)) = &self.unix_path {
+            if inode_of(p).ok() == Some(*id) {
+                let _ = fs::remove_file(p);
+            }
         }
     }
 }
 
+/// The (dev, ino) a path names, without following a symlink.
+fn inode_of(path: &Path) -> io::Result<(u64, u64)> {
+    let m = fs::symlink_metadata(path)?;
+    Ok((m.dev(), m.ino()))
+}
+
 /// Bind a unix socket: create the parent, replace a stale *socket* file (never anything
-/// else), and restrict the socket to its owner.
-fn bind_unix(path: &Path) -> io::Result<UnixListener> {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent)?;
-    }
+/// else, and never a socket another listener still answers on), and make it reachable only
+/// by its owner from the moment it exists at `path`.
+///
+/// The socket is bound inside a fresh 0700 directory, set to 0600 there, then renamed onto
+/// `path`. A plain bind at `path` followed by a chmod leaves a window in which the socket
+/// carries the umask's mode and any local user can connect. The rename keeps the inode, so
+/// the listener stays bound to it. Returns the listener and the socket's (dev, ino).
+fn bind_unix(path: &Path) -> io::Result<(UnixListener, (u64, u64))> {
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    fs::create_dir_all(parent)?;
     match fs::symlink_metadata(path) {
-        Ok(m) if m.file_type().is_socket() => fs::remove_file(path)?,
+        Ok(m) if m.file_type().is_socket() => {
+            if UnixStream::connect(path).is_ok() {
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrInUse,
+                    format!("{} is a live socket: another listener answers on it", path.display()),
+                ));
+            }
+        }
         Ok(_) => {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -293,9 +301,24 @@ fn bind_unix(path: &Path) -> io::Result<UnixListener> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
-    let l = UnixListener::bind(path)?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-    Ok(l)
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let staging = parent.join(format!(".{name}.{}.bind", std::process::id()));
+    if fs::symlink_metadata(&staging).is_ok() {
+        fs::remove_dir_all(&staging)?; // left by an earlier crash of a process with this pid
+    }
+    fs::DirBuilder::new().mode(0o700).create(&staging)?;
+    let staged = staging.join("s");
+    let bound = UnixListener::bind(&staged).and_then(|l| {
+        #[cfg(test)]
+        tests::on_bound(&staged, path);
+        fs::set_permissions(&staged, fs::Permissions::from_mode(0o600))?;
+        fs::rename(&staged, path)?; // atomic, and replaces a stale socket file in one step
+        Ok(l)
+    });
+    let _ = fs::remove_file(&staged);
+    let _ = fs::remove_dir(&staging);
+    let l = bound?;
+    Ok((l, inode_of(path)?))
 }
 
 // ---- client -------------------------------------------------------------------------
@@ -349,9 +372,7 @@ impl Client {
         });
         let writer = {
             let shared = shared.clone();
-            thread::Builder::new()
-                .name("stream-writer".into())
-                .spawn(move || write_loop(&shared, writer_sock))?
+            thread::Builder::new().name("stream-writer".into()).spawn(move || write_loop(&shared, writer_sock))?
         };
         Ok(Client { shared, writer: Some(writer) })
     }
@@ -526,10 +547,7 @@ mod tests {
     struct TempDir(PathBuf);
     impl TempDir {
         fn new(tag: &str) -> TempDir {
-            let nanos = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .subsec_nanos();
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos();
             let p = std::env::temp_dir().join(format!("dbs-{tag}-{}-{nanos}", std::process::id()));
             std::fs::create_dir_all(&p).unwrap();
             TempDir(p)
@@ -605,6 +623,76 @@ mod tests {
         drop(c);
         drop(l);
         assert!(!path.exists(), "dropping the listener removes the socket file");
+    }
+
+    type BindHook = Option<Box<dyn Fn(&Path, &Path)>>;
+
+    thread_local! {
+        static ON_BOUND: std::cell::RefCell<BindHook> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// Called by `bind_unix` right after the socket is bound (test builds only).
+    pub(super) fn on_bound(staged: &Path, path: &Path) {
+        ON_BOUND.with(|h| {
+            if let Some(f) = h.borrow().as_ref() {
+                f(staged, path)
+            }
+        });
+    }
+
+    #[test]
+    fn the_socket_is_bound_in_a_private_directory_before_it_reaches_its_path() {
+        let dir = TempDir::new("window");
+        let path = dir.0.join("diag.sock");
+        let seen = std::rc::Rc::new(std::cell::Cell::new(false));
+        let s = seen.clone();
+        ON_BOUND.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move |staged: &Path, final_path: &Path| {
+                s.set(true);
+                assert_ne!(staged, final_path, "bound straight at the public path");
+                let parent = staged.parent().unwrap();
+                let mode = std::fs::metadata(parent).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o700, "the staging directory must be owner-only");
+                assert!(!final_path.exists(), "the public path exists before the socket is private");
+            }))
+        });
+        let l = Listener::bind(&format!("unix:{}", path.display()), 1);
+        ON_BOUND.with(|h| *h.borrow_mut() = None);
+        let l = l.unwrap();
+        assert!(seen.get(), "bind_unix never reached the bind hook");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let names: Vec<_> = std::fs::read_dir(&dir.0).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("diag.sock")], "the staging directory is left behind");
+        drop(l);
+    }
+
+    #[test]
+    fn dropping_a_listener_leaves_a_newer_socket_at_its_path_alone() {
+        let dir = TempDir::new("owner");
+        let path = dir.0.join("diag.sock");
+        let addr = format!("unix:{}", path.display());
+        let old = Listener::bind(&addr, 1).unwrap();
+        std::fs::remove_file(&path).unwrap(); // e.g. an operator or a restart cleared it
+        let new = Listener::bind(&addr, 1).unwrap();
+        drop(old);
+        assert!(path.exists(), "the old listener deleted the new listener's socket");
+        let _peer = UnixStream::connect(&path).unwrap();
+        assert!(new.accept_timeout(WAIT).unwrap().is_some());
+        drop(new);
+        assert!(!path.exists(), "the owner still removes its own socket");
+    }
+
+    #[test]
+    fn a_live_socket_is_refused_not_replaced() {
+        let dir = TempDir::new("live");
+        let path = dir.0.join("diag.sock");
+        let addr = format!("unix:{}", path.display());
+        let first = Listener::bind(&addr, 1).unwrap();
+        let err = Listener::bind(&addr, 1).err().expect("a second bind over a live socket");
+        assert_eq!(err.kind(), io::ErrorKind::AddrInUse);
+        let _peer = UnixStream::connect(&path).unwrap();
+        assert!(first.accept_timeout(WAIT).unwrap().is_some(), "the first listener lost its socket");
     }
 
     #[test]
@@ -882,10 +970,7 @@ mod tests {
         drop(c);
         let mut b = [0u8; 1];
         let r = peer.read(&mut b);
-        assert!(
-            matches!(&r, Ok(0)) || r.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::ConnectionReset),
-            "{r:?}"
-        );
+        assert!(matches!(&r, Ok(0)) || r.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::ConnectionReset), "{r:?}");
     }
 
     #[test]

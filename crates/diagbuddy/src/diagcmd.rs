@@ -344,14 +344,33 @@ mod tests {
             state
         };
         let mut r = Responder::new();
-        for case in 0..600 {
+        // Accepted replies per op (0, 1, 3, 4): the steering must reach every success path,
+        // or the test only ever exercises the refusal branch.
+        let mut accepted = BTreeMap::<u32, u32>::new();
+        for case in 0..2000 {
             let len = (next() % 40) as usize;
             let mut req: Vec<u8> = (0..len).map(|_| next() as u8).collect();
             if case % 3 != 0 && req.len() >= 8 {
-                // Steer into LOG_CONFIG with a small op so the parsers run.
+                // Steer into LOG_CONFIG with a small op so the parsers run. `op` is a
+                // little-endian u32 at 4..8, so the low byte is req[4].
                 req[..4].copy_from_slice(&[0x73, 0, 0, 0]);
-                req[4..7].fill(0);
-                req[7] = (next() % 6) as u8;
+                req[4] = (next() % 6) as u8;
+                req[5..8].fill(0);
+                if case % 2 == 0 && req.len() >= 16 {
+                    // A plausible equip (16 is out of range) and a last_item the tail can
+                    // sometimes cover, so op 3 and op 4 get past their bounds checks.
+                    let equip = (next() % 17) as u32;
+                    let last_item = (next() % 0xC0) as u32;
+                    req[8..12].copy_from_slice(&equip.to_le_bytes());
+                    req[12..16].copy_from_slice(&last_item.to_le_bytes());
+                    if next() % 2 == 0 {
+                        let need = last_item.div_ceil(8) as usize;
+                        req.resize(16 + need, 0);
+                        for b in &mut req[16..] {
+                            *b = next() as u8;
+                        }
+                    }
+                }
             }
             let before = r.wanted();
             let rep = r.handle(&req);
@@ -360,7 +379,21 @@ mod tests {
                 assert_eq!(rep.subscription, None, "case {case}");
                 assert_eq!(r.wanted(), before, "case {case}");
                 assert!(rep.response.len() <= 17);
+            } else {
+                let op = u32_at(&req, 4).expect("an accepted request has an op");
+                assert_eq!(u32_at(&rep.response, 4), Some(op), "case {case}: reply echoes op");
+                assert_eq!(u32_at(&rep.response, 8), Some(0), "case {case}: status 0");
+                let after = r.wanted();
+                match &rep.subscription {
+                    Some(s) => assert!(s == &after && after != before, "case {case}"),
+                    None => assert_eq!(after, before, "case {case}: changed without saying so"),
+                }
+                *accepted.entry(op).or_insert(0) += 1;
             }
+        }
+        for op in [0, 1, 3, 4] {
+            let n = accepted.get(&op).copied().unwrap_or(0);
+            assert!(n >= 10, "op {op} accepted only {n} times: the steering no longer reaches it");
         }
     }
 }

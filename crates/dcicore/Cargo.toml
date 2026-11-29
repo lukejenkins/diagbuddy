@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "dcicore"
-version = "0.1.0"
+version = "2026.11.28"
 edition = "2021"
 license = "Apache-2.0"
 description = "DCI client library for the DIAG stack: kernel /dev/diag and userspace diag-router transports, codec and HDLC framing"

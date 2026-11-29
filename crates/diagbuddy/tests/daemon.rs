@@ -100,15 +100,8 @@ impl Harness {
         tweak(&mut opts);
         let stop = opts.stop.clone();
         let daemon = Some(std::thread::spawn(move || daemon::run(p, opts)));
-        let h = Harness {
-            router: Some(router),
-            name,
-            _dir: dir,
-            status,
-            stop,
-            daemon,
-            next_id: std::cell::Cell::new(0),
-        };
+        let h =
+            Harness { router: Some(router), name, _dir: dir, status, stop, daemon, next_id: std::cell::Cell::new(0) };
         h.wait_status("dci registered", |s| s["dci"] == "registered");
         h
     }
@@ -271,9 +264,7 @@ fn client_disconnect_unsubscribes_and_a_new_client_starts_clean() {
     let mut c = h.connect();
     subscribe_b0c0(&mut c);
     drop(c);
-    h.wait_subscriptions("unsubscribe on disconnect", |s| {
-        last_sub(s) == Some((false, vec![0xB0C0]))
-    });
+    h.wait_subscriptions("unsubscribe on disconnect", |s| last_sub(s) == Some((false, vec![0xB0C0])));
     h.wait_status("client detached", |s| s["client"]["attached"] == 0 && s["subscribed"] == json!([]));
 
     let s = h.status().unwrap();
@@ -322,15 +313,10 @@ fn a_requested_reregistration_deregisters_and_registers_again_from_the_same_pid(
     subscribe_b0c0(&mut c);
     h.wait_status("first registration", |s| s["dci_registrations"] == 1);
     rr.request();
-    let s = h.wait_status("registered again", |s| {
-        s["dci"] == "registered" && s["dci_registrations"] == 2
-    });
+    let s = h.wait_status("registered again", |s| s["dci"] == "registered" && s["dci_registrations"] == 2);
     // A deliberate drop is not a loss: no failure, no backoff.
     assert_eq!(s["dci_failures"], 0, "{s}");
-    assert!(
-        event_msgs(&s).iter().any(|m| m.starts_with("re-registration requested: client 1 deregistered")),
-        "{s}"
-    );
+    assert!(event_msgs(&s).iter().any(|m| m.starts_with("re-registration requested: client 1 deregistered")), "{s}");
     // The old client was unsubscribed and deregistered before the new one registered.
     assert_eq!(h.router().deregistrations(), vec![1]);
     let regs = h.router().registrations();
@@ -546,11 +532,13 @@ fn stock_consumers_are_observed_present_restarted_and_absent() {
     );
     std::fs::rename(root.join("4242"), root.join("5151")).unwrap();
     h.wait_status("restarted", |s| {
-        s["stock_consumers"][0] == json!({"name": "diag_read", "pid_at_start": 4242, "pid_now": 5151, "state": "restarted"})
+        s["stock_consumers"][0]
+            == json!({"name": "diag_read", "pid_at_start": 4242, "pid_now": 5151, "state": "restarted"})
     });
     std::fs::remove_dir_all(root.join("5151")).unwrap();
     h.wait_status("absent", |s| {
-        s["stock_consumers"][0] == json!({"name": "diag_read", "pid_at_start": 4242, "pid_now": null, "state": "absent"})
+        s["stock_consumers"][0]
+            == json!({"name": "diag_read", "pid_at_start": 4242, "pid_now": null, "state": "absent"})
     });
     // Observation only: what was left in the fake /proc is untouched.
     assert_eq!(std::fs::read_to_string(root.join("17/comm")).unwrap(), "sh\n");
@@ -573,9 +561,7 @@ fn a_router_that_stops_reading_is_lost_and_the_daemon_keeps_reporting_and_stoppi
         let req = if i % 2 == 0 { whole_equip(0xB) } else { set_mask(0xB, &[0xC0]) };
         send_req(&mut c, &req);
     }
-    h.wait_status_for(Duration::from_secs(20), "dci retrying after a write timeout", |s| {
-        s["dci"] == "retrying"
-    });
+    h.wait_status_for(Duration::from_secs(20), "dci retrying after a write timeout", |s| s["dci"] == "retrying");
     // The supervisor is not wedged: the status file is rewritten, twice over.
     for _ in 0..2 {
         std::fs::remove_file(&h.status).unwrap();
@@ -593,9 +579,7 @@ fn a_router_that_drops_every_session_at_once_is_retried_ever_more_slowly() {
     let mut at = vec![Instant::now()];
     for n in 2..=6 {
         h.router().drop_client();
-        wait_for(Duration::from_secs(10), "re-registration", || {
-            (h.router().registrations().len() >= n).then_some(())
-        });
+        wait_for(Duration::from_secs(10), "re-registration", || (h.router().registrations().len() >= n).then_some(()));
         at.push(Instant::now());
     }
     let gaps: Vec<Duration> = at.windows(2).map(|w| w[1] - w[0]).collect();
@@ -666,9 +650,7 @@ fn the_status_file_keeps_the_last_20_log_lines() {
         drop(c);
         h.wait_status("client detached", |s| s["client"]["attached"] == 0);
     }
-    let s = h.wait_status("12 detach lines", |s| {
-        event_msgs(s).iter().filter(|m| is_detach(m)).count() >= 10
-    });
+    let s = h.wait_status("12 detach lines", |s| event_msgs(s).iter().filter(|m| is_detach(m)).count() >= 10);
     let msgs = event_msgs(&s);
     assert_eq!(msgs.len(), 20, "{msgs:?}");
     assert!(is_detach(msgs.last().unwrap()), "{msgs:?}");
@@ -855,9 +837,7 @@ fn a_stalled_client_drops_its_own_frames_and_never_holds_up_another() {
     // The stalled client (id 1) may still be attached with its drops counted, or its writer
     // may have timed out and detached it; either way the drops land in the lifetime total,
     // and none of them are the reading client's (id 2).
-    let s = h.wait_status("stalled client's drops counted", |s| {
-        s["client"]["dropped"].as_u64() > Some(0)
-    });
+    let s = h.wait_status("stalled client's drops counted", |s| s["client"]["dropped"].as_u64() > Some(0));
     let clients = s["clients"].as_array().unwrap();
     let live_row = clients.iter().find(|c| c["id"] == 2).expect("reading client still attached");
     assert_eq!(live_row["dropped"], 0, "{}", s["clients"]);

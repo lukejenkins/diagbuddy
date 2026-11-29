@@ -2,11 +2,11 @@
 //! The four libc calls dcicore needs, declared by hand so the crate stays `std`-only.
 
 use std::io;
+use std::os::raw::{c_int, c_ulong, c_void};
 use std::os::unix::io::{AsRawFd, FromRawFd};
 use std::os::unix::net::UnixStream;
-use std::time::Duration;
-use std::os::raw::{c_int, c_ulong, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 extern "C" {
     fn ioctl(fd: c_int, req: c_ulong, ...) -> c_int;
@@ -28,7 +28,11 @@ const SOCK_CLOEXEC: c_int = 0o2000000;
 pub unsafe fn ioctl_ptr(fd: c_int, req: u32, arg: *mut u8) -> io::Result<c_int> {
     // SAFETY: the caller guarantees `arg` is valid for `req`.
     let r = unsafe { ioctl(fd, req as c_ulong, arg) };
-    if r < 0 { Err(io::Error::last_os_error()) } else { Ok(r) }
+    if r < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(r)
+    }
 }
 
 /// The userspace diag-router's abstract address: a `sun_path` of 108 NUL bytes, which is a
