@@ -4,11 +4,11 @@ version = 4
 
 [[package]]
 name = "dcicore"
-version = "2026.11.28"
+version = "2026.12.14"
 
 [[package]]
 name = "diagbuddy"
-version = "2026.11.28"
+version = "2026.12.14"
 dependencies = [
  "dcicore",
  "serde",

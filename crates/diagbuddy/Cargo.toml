@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "diagbuddy"
-version = "2026.11.28"
+version = "2026.12.14"
 edition = "2021"
 license = "Apache-2.0"
 description = "Companion daemon that streams DIAG frames from OpenWrt cellular routers to rayhunter"
