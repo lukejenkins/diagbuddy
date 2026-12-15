@@ -3,7 +3,7 @@
   "diag": {
     "transport": "diag-router",
     "session": "dci",
-    "default_codes": [],
+    "default_codes": ["0x1D8E"],
     "stock_consumers": [
       { "name": "diag_socket_log", "pidof": "diag_socket_log" },
       { "name": "diagrebootapp", "pidof": "diagrebootapp" },
@@ -12,9 +12,9 @@
   },
   "evidence": {
     "diag_transport": {
-      "verdict": "🟢",
-      "date": "2026-11-24",
-      "note": "R562L5_v1.0.85_BVZ, no SIM, armv7 musl build. Subscribed 0x1375/0x1874/0x117E/0x1CB0: registered as client 1 and first records within 5 s on every start, about 600 records/s, 0 dropped. Same on a router with no DCI client since boot, on two back-to-back stop/start cycles, beside a diagbarf socket-log MD session at --mask max (12137 log codes, F3, events; about 380 records/s), and with only the sparse 0xB0C0 subscribed (about 0.25/s, first by 10 s). A concurrent vendor diag_dci_sample (client 2, 0x115F) left diagbuddy's rate unchanged: no records cross clients. diag-router, libdiag.so.1 and diag_dci_sample are byte-identical in the v1.0.85 and v1.0.90 images. The vendor libdiag registers with a 14-byte body (client -1, notify 7, signal 18, token 0, no pid); the router also accepts dcicore's 20-byte pid-first body"
+      "verdict": "🟡",
+      "date": "2026-12-01",
+      "note": "R562L5_v1.0.90_BVZ, SIM, registered and idle, armv7 musl build: with no other full-mask DIAG session, every start delivered within 5 s (fresh start with default_codes, a client subscribing 50 s after start, a vendor diag_dci_sample starting and exiting mid-run), including sparse LTE codes alone (0xB17F about 1.3/s). Beside a diagbarf socket-log MD session at --mask max (single core 0-2% idle, with or without F3), a subscription of only those LTE codes got 0 records in 60 s, while the same codes flowed once the busy 0x1375 was subscribed with them. Earlier (R562L5_v1.0.85_BVZ, no SIM, armv7 musl build): subscribed 0x1375/0x1874/0x117E/0x1CB0: registered as client 1 and first records within 5 s on every start, about 600 records/s, 0 dropped. Same on a router with no DCI client since boot, on two back-to-back stop/start cycles, beside a diagbarf socket-log MD session at --mask max (12137 log codes, F3, events; about 380 records/s), and with only the sparse 0xB0C0 subscribed (about 0.25/s, first by 10 s). A concurrent vendor diag_dci_sample (client 2, 0x115F) left diagbuddy's rate unchanged: no records cross clients. diag-router, libdiag.so.1 and diag_dci_sample are byte-identical in the v1.0.85 and v1.0.90 images. The vendor libdiag registers with a 14-byte body (client -1, notify 7, signal 18, token 0, no pid); the router also accepts dcicore's 20-byte pid-first body. Carrier code, 2026-12-01 (R562L5_v1.0.90_BVZ, SIM, beside the same --mask max socket-log session): 0x1D8E fires at a steady 4.00/s (50 B), and with it as the only default code a client subscribing only the sparse LTE codes got 242 records in 60 s where the no-default control got 0; over 10 min 1,215 records arrived with no 60 s window empty, and over 5.5 min the client's per-code totals matched the MD session's own count of the same codes (578 vs 579). 0x1D8E was never delivered to that client. Single core idle 39-55% with the carrier against 28-46% without. 0x1D8E also fires on R562L5_v1.0.85_BVZ (about 3/s, measured by a DCI client beside the socket-log session)"
     },
     "diag_coexistence": {
       "verdict": "🟢",

@@ -121,7 +121,7 @@ extern "C" fn on_signal(sig: c_int) {
 /// SIGTERM / SIGINT request a clean stop (deregister first); SIGUSR1 asks for a stats line;
 /// SIGUSR2 asks for an in-process re-registration (a debug aid; see [`REREGISTER`]).
 /// SIGHUP is ignored: started with `&` from `adb shell`, dcitap got SIGHUP when that shell
-/// exited and died by the default action, with no deregister and no file flush (an FX3100). A tap meant to run beside rayhunter should outlive its shell.
+/// exited and died by the default action, with no deregister and no file flush (an FX3100). A tap meant to run beside another DIAG client should outlive its shell.
 pub fn install_signal_handlers() {
     let h = on_signal as extern "C" fn(c_int) as usize;
     unsafe {

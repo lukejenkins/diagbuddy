@@ -20,6 +20,19 @@ The device binary is `target/aarch64-unknown-linux-musl/release/diagbuddy`. It i
 on the router and no cross gcc on the workstation. Check with `file`: it should say
 `statically linked`.
 
+A 32-bit ARMv7 router (the README's tested-hardware table says which target each host
+uses) takes the hard-float musl target instead. `.cargo/config.toml` sets it up the same
+way:
+
+```sh
+rustup target add armv7-unknown-linux-musleabihf
+cargo build --release --target armv7-unknown-linux-musleabihf
+```
+
+The binary is then `target/armv7-unknown-linux-musleabihf/release/diagbuddy`. `file` should
+say `ELF 32-bit LSB executable, ARM, EABI5` and `statically linked`. Use that path in the
+copy step below.
+
 ## 2. Copy it to the router
 
 Copy the binary and the whole `profiles/` directory. Any writable location works; this

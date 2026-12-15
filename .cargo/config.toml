@@ -2,3 +2,8 @@
 [target.aarch64-unknown-linux-musl]
 linker = "rust-lld"
 rustflags = ["-C", "linker-flavor=ld.lld", "-C", "link-self-contained=yes"]
+
+# 32-bit ARMv7 hard-float hosts (VFPv3-D16 is the target's baseline).
+[target.armv7-unknown-linux-musleabihf]
+linker = "rust-lld"
+rustflags = ["-C", "linker-flavor=ld.lld", "-C", "link-self-contained=yes"]

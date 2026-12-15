@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Re-frame a DCI log record as ordinary DIAG: optional `0x98` header, a `0x10` log
-//! packet, CRC-16 FCS, HDLC escaping, trailing `0x7E`. That is the shape of rayhunter's own
-//! stream on the FX2000 (`98 01 00 00 01 00 00 00 10 00 …`), so existing readers take it as is.
+//! packet, then the DIAG HDLC frame (CRC-16 FCS, `0x7D` escaping, trailing `0x7E`), so
+//! existing DIAG readers take it as is.
 
 /// Used when the stack sent no `0x98` header for a record (it sends one for some records
 /// and not others). `[0]=0x98 [1]=radio_id [2:4]=pad [4:8]=tx_mask`, values as observed.

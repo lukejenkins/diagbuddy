@@ -11,15 +11,17 @@ reads it with `device = "external"`.
 
 It never stops, restarts or reconfigures a stock DIAG consumer or the diag-router, and it
 never writes the main log, F3 or event masks: it touches only its own DCI subscription.
-The device binary is a static aarch64 musl build that needs nothing beyond the kernel.
+The device binary is a static musl build (aarch64, or 32-bit ARMv7 hard-float) that needs
+nothing beyond the kernel.
 This repository is the daemon and its library only; it does not include OpenWrt
 packaging.
 
 ## Tested hardware
 
-| Host | Modem | Transport | State |
-|---|---|---|---|
-| Inseego FX4200 (OpenWrt 23.05) | SDX7x, firmware HLA-2.27.1 | userspace diag-router, DCI | LTE log codes stream; this firmware emits no NR RRC/NAS log codes |
+| Host | Build target | Modem | Transport | State |
+|---|---|---|---|---|
+| Inseego FX4200 (OpenWrt 23.05) | `aarch64-unknown-linux-musl` | SDX7x, firmware HLA-2.27.1 | userspace diag-router, DCI | LTE log codes stream; this firmware emits no NR RRC/NAS log codes |
+| Orbic Speed X 5G / R562L5 (OpenEmbedded; start with `--host orbic-r562l5`) | `armv7-unknown-linux-musleabihf` | SDX62, firmware R562L5_v1.0.85_BVZ and R562L5_v1.0.90_BVZ | userspace diag-router, DCI | Records within 5 s of a start. Beside a DIAG session that logs every code, a subscription of only rarely logged codes can get nothing until a busier code is also subscribed (`evidence` in the modem profile) |
 
 What was measured on each host is in `profiles/` (`evidence`). A new host or modem is a
 pair of profile files; see `profiles/host/` and `profiles/modem/`.
@@ -35,10 +37,12 @@ pair of profile files; see `profiles/host/` and `profiles/modem/`.
 ```sh
 cargo test --workspace
 cargo build --release --target aarch64-unknown-linux-musl
+cargo build --release --target armv7-unknown-linux-musleabihf   # 32-bit ARMv7 hosts
 ```
 
-`.cargo/config.toml` links the musl target with the toolchain's own `rust-lld`, so no cross
-gcc is needed (`rustup target add aarch64-unknown-linux-musl`).
+`.cargo/config.toml` links both musl targets with the toolchain's own `rust-lld`, so no
+cross gcc is needed (`rustup target add aarch64-unknown-linux-musl` or
+`armv7-unknown-linux-musleabihf`).
 
 ## Documentation
 
@@ -70,6 +74,4 @@ each with its own log mask. For rayhunter, set `device = "external"` and
 Apache-2.0; see `LICENSE`. Every source file carries an `SPDX-License-Identifier: Apache-2.0`
 header. The only runtime dependencies are `serde` and `serde_json` (MIT OR Apache-2.0).
 
-diagbuddy is a separate program from rayhunter (GPL-3.0) and contains none of its code: the
-two communicate only over diagbuddy's TCP stream. This repository includes no OpenWrt
-packaging and no rayhunter binaries.
+This repository includes no OpenWrt packaging.
