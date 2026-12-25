@@ -633,6 +633,11 @@ fn a_subscription_over_the_cap_is_refused_and_the_last_one_stays() {
     assert_eq!(codes_in(&s), 4095);
     assert_eq!(s["subscribed"][0], "0xB000");
     assert_eq!(h.router().subscriptions().len(), writes);
+    // Op 4 returns the mask that was sent, though none of it was granted.
+    send_req(&mut c, &get_mask(0x1));
+    let resp = read_frame(&mut c);
+    assert_eq!(&resp[..16], &[0x73, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
+    assert_eq!(resp[16..].iter().map(|b| b.count_ones()).sum::<u32>(), 4095);
 
     // Back under the cap (4095 + 1 = 4096): applied normally.
     set_and_read_echo(&mut c, &set_mask(0xB, &[0xC0]));

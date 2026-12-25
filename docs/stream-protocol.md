@@ -66,12 +66,17 @@ A log code is `(equipment_id << 12) | item`, equipment id 0 to 15, item 0 to 0xF
 
 | Op | Request after `op` | Reply after `status` | Effect |
 |---|---|---|---|
-| 0 disable | nothing | nothing (12-byte reply) | Clears all of this client's masks. |
+| 0 disable | nothing | nothing (12-byte reply) | Clears all of this client's masks, and forgets the `last_item` of its earlier op 3 requests. |
 | 1 id ranges | nothing | 16 × `u32`: last item per equipment id | Reports `0x0FFF` for equipment ids 1 and 11, 0 for the rest. |
 | 3 set mask | `u32 equip`, `u32 last_item`, mask bytes | the request's own fields, echoed | Replaces this client's mask for `equip`. Bit `n` of the mask (byte `n/8`, bit `n%8`) wants item `n`; bits at or past `last_item` are ignored. The mask must be at least `ceil(last_item/8)` bytes. |
-| 4 get mask | `u32 equip` | `u32 equip`, mask bytes | This client's mask for `equip`, `ceil(L/8)` bytes, `L` being the `last_item` of its last op 3 for that id, or 0x0FFF if none. |
+| 4 get mask | `u32 equip` | `u32 equip`, mask bytes | This client's mask for `equip`, `ceil(L/8)` bytes, `L` being the `last_item` of its last op 3 for that id, or 0x0FFF if there has been none since its last op 0. `L` is capped at 0x1000, so the mask is at most 512 bytes. |
 
 Masks are per client: op 0 and op 4 see and change only the asking client's state.
+
+Op 0 resets the size as well as the bits. After it, op 4 replies with the default
+`0x0FFF` items again (512 mask bytes, all zero) until the next op 3 for that id. To clear
+a mask and keep its size, send an op 3 with the same `last_item` and an all-zero mask of
+`ceil(last_item/8)` bytes.
 
 Anything else (another command byte, another op, an equipment id over 15, a mask shorter
 than `last_item` needs) gets the bad-command reply: `0x13` followed by the first 16 bytes
@@ -81,9 +86,13 @@ than `last_item` needs) gets the bad-command reply: `0x13` followed by the first
 
 diagbuddy holds one DCI subscription: the union of every client's codes and
 `default_codes`, at most **4096** codes. An op 3 that would push the union past the cap
-still gets its normal reply, but nothing changes: the client's masks stay as they were, the
-other clients are untouched, and `over_cap` counts it. A client that needs to know whether
-it got its codes should read them back with op 4 or check its row in the status file.
+still gets its normal reply, but the codes the client receives do not change, the other
+clients are untouched, and `over_cap` counts it. Op 4 does not show the refusal: it returns
+the mask the client last sent, granted or not. A client that needs to know whether it got
+its codes should check its row in the status file.
+
+The refused mask is kept. Each later op 3 is judged on all of the client's masks together,
+so one that brings the total back under the cap grants the mask refused earlier as well.
 
 ### Example
 

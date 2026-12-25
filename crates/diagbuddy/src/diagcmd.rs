@@ -97,6 +97,8 @@ impl Responder {
         reply.unwrap_or_else(|| self.bad(request))
     }
 
+    /// Op 0 forgets the masks and the sizes the op 3 requests gave, so a later
+    /// op 4 answers with the default size again.
     fn disable(&mut self) -> Reply {
         let changed = self.items.values().any(|s| !s.is_empty());
         self.items.clear();
@@ -144,7 +146,7 @@ impl Responder {
 
     /// The mask in an op 4 reply is `ceil(last_item / 8)` bytes, `last_item`
     /// being the one from the most recent op 3 for that equipment id, or
-    /// 0x0FFF if none was set (capped at 0x1000 items).
+    /// 0x0FFF if none was set since the last op 0 (capped at 0x1000 items).
     fn get_mask(&mut self, request: &[u8]) -> Option<Reply> {
         let equip = u8::try_from(u32_at(request, 8)?).ok().filter(|&e| e <= 15)?;
         let last = self.last_item.get(&equip).copied().unwrap_or(DEFAULT_LAST_ITEM);
@@ -227,6 +229,24 @@ mod tests {
         assert_eq!(rep.subscription, Some(BTreeSet::new()));
         assert_eq!(rep.response, [0x73, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(r.handle(&op_req(0, None)).subscription, None);
+    }
+
+    #[test]
+    fn disable_also_forgets_the_mask_sizes() {
+        let mut r = Responder::new();
+        r.handle(&set_req(0xB, 0x100, &[0xC0]));
+        assert_eq!(r.handle(&op_req(4, Some(0xB))).response.len(), 16 + 0x100 / 8);
+        // An op 3 with the same `last_item` and no bits set clears the mask and keeps the size.
+        r.handle(&set_req(0xB, 0x100, &[]));
+        let rep = r.handle(&op_req(4, Some(0xB)));
+        assert_eq!(rep.response.len(), 16 + 0x100 / 8);
+        assert!(rep.response[16..].iter().all(|&b| b == 0));
+        // Op 0 clears the mask and the size: op 4 is back to the default 0x0FFF items.
+        r.handle(&set_req(0xB, 0x100, &[0xC0]));
+        r.handle(&op_req(0, None));
+        let rep = r.handle(&op_req(4, Some(0xB)));
+        assert_eq!(rep.response.len(), 16 + 512);
+        assert!(rep.response[16..].iter().all(|&b| b == 0));
     }
 
     #[test]

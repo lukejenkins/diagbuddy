@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata from this file."
+type: software
+title: diagbuddy
+abstract: "A DIAG log streamer for OpenWrt cellular routers"
+authors:
+  - family-names: Jenkins
+    given-names: Wm. Luke
+    orcid: https://orcid.org/0009-0005-4339-9255
+repository-code: https://github.com/lukejenkins/diagbuddy
+url: https://github.com/lukejenkins/diagbuddy
+license: Apache-2.0
